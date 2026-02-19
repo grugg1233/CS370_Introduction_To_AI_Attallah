@@ -184,3 +184,5 @@ datasets/*
 install/
 log/
 .colcon/
+assignments/assignment-2/model/*
+assignments/assignment-2/data/*
