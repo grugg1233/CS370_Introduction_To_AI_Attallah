@@ -184,5 +184,10 @@ datasets/*
 install/
 log/
 .colcon/
-assignments/assignment-2/model/*
+
+assignments/assignment-2/model/best1.onnx
+assignments/assignment-2/model/bestold.onnx
+assignments/assignment-2/model/best1.pt
+assignments/assignment-2/model/bestold.pt
+assignments/assignment-2/model/last.pt
 assignments/assignment-2/data/*
