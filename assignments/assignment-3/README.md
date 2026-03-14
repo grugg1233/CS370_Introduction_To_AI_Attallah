@@ -34,4 +34,4 @@
 [![Confusion Matrix Pretrained Model No data augmentation](metrics/confusion_matrix.png)](metrics/confusion_matrix.png)
 
 # Example of OOD testing 
-[![Video 1 example test ](data/detections/results5.jpg)](data/detections/results5.jpg)
+[![Video 1 example test ](metrics/results5.jpg)](metrics/results5.jpg)
