@@ -95,6 +95,42 @@ to detect the drone at all.
 # Task 1 requirement :  it processes all .mp4 files in a given directory, not just the two test videos.
 
 ```python
+
+!pip install python-ffmpeg
+
+import ffmpeg
+from pathlib import Path
+
+vids_path = Path("./videos")
+vids = list(vids_path.glob("*.mp4"))
+out_frames = Path("./data/frames/")
+for vid in vids: 
+    out_pattern = f"{out_frames}/{vid.stem}_frame_%04d.jpg"
+    (
+        ffmpeg
+        .input(str(vid))
+        .filter('fps', fps=5)
+        .output(out_pattern)
+        .run(overwrite_output=True, quiet=True)
+    )
+    print( f"{vid} processed into frames" )
+
+```
+
+
+This makes the assumption that the mp4 has been processed as described in the assignment recommended style i.e. : 
+
+```bash
+    yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]" \
+    -o "drone_video_1.mp4" \
+    "https://www.youtube.com/watch?v=DhmZ6W1UAv4"
+```
+
+
+# Parquet File Population and Creation
+
+
+```python
   import torch
   import pandas as pd
   from ultralytics import YOLO
@@ -141,16 +177,4 @@ to detect the drone at all.
   df.to_parquet('DroneDetectionsAttallah.parquet', engine='pyarrow', compression='snappy')
   print(f"Parquet file {cnt} rows : 'DroneDetectionsAttallah.parquet' created successfully using pandas.")
 ```
-
-This makes the assumption that the mp4 has been processed as described in the assignment recommended style i.e. : 
-
-```bash
-  mkdir -p frames
-  ffmpeg -i drone_video_1.mp4 -vf "fps=5" frames/video_1_frame_%04d.jpg
-```
-
-This could easily be ported to any style 
-
-i.e. I could have used ffmpeg in python directly instead of doing it via cmd line to load frames from mp4 
-videos that are stored locally and this would be the end result of doing so.
 
