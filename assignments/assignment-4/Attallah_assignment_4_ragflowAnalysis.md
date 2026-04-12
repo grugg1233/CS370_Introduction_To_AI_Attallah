@@ -4,7 +4,7 @@ CS370-102 NJIT,
 gma35@njit.edu
 --
 
-### 1. Deep document understanding vs naive chunking (10 pts)
+## 1. Deep document understanding vs naive chunking (10 pts)
 RAGFlow emphasizes layout-aware document parsing (tables, structure, metadata) through its DeepDoc engine and configurable PDF parsers.
 
 Why does deep document understanding outperform fixed-size chunking in enterprise RAG? Discuss implications for:
@@ -13,9 +13,9 @@ Why does deep document understanding outperform fixed-size chunking in enterpris
 - Index design
 - Preprocessing cost
 
-### Answer 1) 
+## Answer 1) 
 
-1. Retrieval Fidelity Analysis 
+### _Retrieval Fidelity Analysis_
 
 Deepdoc has multiple modes or pdf parsing including 
 * OCR (optical character recoginition)
@@ -23,7 +23,8 @@ Deepdoc has multiple modes or pdf parsing including
 * DLR (Document layout recognition)
 * Naive mode (pure text parsing for efficiency) 
 
-**note**: you are still restricted to a per chunk content window 
+**note**: you are still constrained by the model context window, making the quality of chunk boundaries critical
+
 
 lay-out aware document parsing allows chunking in prepocessing to be document structure aware (which can mean context aware). As opposed to fixed size (naive) chunking which results in a large amount of semantic loss meaning retrieval may require multiple queries to capture the full answer or lead to hallucinations due to context free 
 
@@ -38,7 +39,9 @@ If a rerank model is selected, weighted keyword similarity will be combined with
 "" (https://ragflow.io/docs/run_retrieval_test) 
 ```
 
-this is of course contrasted with a vanilla naive RAG which has no "keywords" in its corpa to check similarity against and unless configured will simply do a cos similarity look up which may lead to a significant amount of data loss or hallucinations as document sturcture informs where/when the sementaically rich content would appear in a docuemnt. 
+this is of course contrasted with a naive RAG pipeline which may rely primarily on vector similarity without leveraging document structure, which can degrade retrieval quality when semantic boundaries are not preserved.
+
+This reduces the burden on the LLM during context assembly, as fewer cross-chunk dependencies are required to reconstruct a complete answer.
 
 Summary : 
 * Preserves semantic boundaries (tables, sections, captions)
@@ -48,7 +51,7 @@ Summary :
 
 
 
-2. Index Design Analysis: 
+### _Index Design Analysis:_
 
 - in the **naive approach** , fixed size chunking will process the entire document in text format (which may not be the ebst strucutre to retrieve all semantic information )
   - chunk boundaries are arbitrary and not aligned with semantic structure
@@ -77,18 +80,22 @@ Documents from different domain may have various layouts, like, newspaper, magaz
 **DeepDoc changes the unit of retrieval from arbitrary text windows to meaningful document primitives.**
 
 Summary: 
-* Enables structure-aware chunking (section-level, table-level)
-* Supports metadata-rich indexing (titles, layout roles)
-* Produces cleaner embeddings (less semantic mixing)
-* Allows specialized handling of tables/figures
+  * Enables structure-aware chunking (section-level, table-level)
+  * Supports metadata-rich indexing (titles, layout roles)
+  * Produces cleaner embeddings (less semantic mixing)
+  * Allows specialized handling of tables/figures
 
-3. 
+### _Preprocessing cost:_
 
 Of course deepdoc strategy is more computationally expensive than the naive approach as you must first run inference with a model to split the docuemtn into structure aware chunks while the naive approach just divide document by character count. 
 
 deepdoc has an expensive upfront cost, but improves all downstream retrieval. 
 
-### 2. Chunking strategy: template vs semantic (10 pts)
+However, this approach introduces trade-offs. DeepDoc pipelines are sensitive to errors in OCR or layout recognition, which can propagate into incorrect chunking and degrade retrieval quality. Additionally, over-segmentation may produce too many small chunks, increasing index size and retrieval overhead.
+
+In contrast, naive chunking may be preferable in low-latency or real-time ingestion settings, or when documents are already clean, unstructured text (e.g., logs or plain text corpora), where layout information provides minimal additional value.
+
+## 2. Chunking strategy: template vs semantic (10 pts)
 RAGFlow supports configurable chunking strategies rather than a single method.
 
 Compare:
@@ -99,24 +106,127 @@ Compare:
     * Loosely structured corpora (e.g., chat logs)
 
 
-### Answer 2)
-The résumé is a very complicated kind of document. A résumé which is composed of unstructured text with various layouts could be resolved into structured data composed of nearly a hundred of fields. We haven't opened the parser yet, as we open the processing method after parsing procedure.
+## Answer 2)
 
+**note**: the documentation indicates the following : 
 
-### 3. Hybrid retrieval architecture (10 pts)
+```
+""From v0.21.0 onward, RAGFlow supports ingestion pipeline for customized data ingestion and cleansing workflows."" (https://ragflow.io/docs/configure_knowledge_base)
+```
+
+Thus we assume here that template-based chunking allows for configurable data ingestion pipeline. 
+
+### _Template-based chunking_ --> Highly structured documents
+Of course the **template-based chunking** is optimal for **highly structured documents**
+
+for example, in evaluation of a financial report, medical document, legal documents, etc... especially those in which a standard has been set the template based chunking will be the optimal strategy particularly because they predifined and allow for user defined keyword searching and have structures that can be consistently parsed using predefined schemas or field boundaries
+
+An example from their documenation that indicates that resumes are an example of unstructured text:
+
+```
+""
+The résumé is a very complicated kind of document. A résumé which is composed of unstructured text with various layouts could be resolved into structured data composed of nearly a hundred of fields...
+"" (https://github.com/infiniflow/ragflow/blob/main/deepdoc/README.md)
+```
+
+ (a person can realistically insert any number of unexpected categorical seperators in their resume i.e. personal hobbies / interests / overview / etc... ) or documents may be unorganized.
+
+#### Drawbacks
+1. Fails when document structure is inconsistent or undefined 
+2. Rigid rules cannot generalize to unseen formats
+3. Sensitive to schema drift or variation in formatting
+
+### _Embedding-driven semantic segmentation_ --> Loosely structured corpora
+
+**Embedding driven semantic segmantation** is of course the strategy of projecting high dimensional vector spaces (vocabularies) into lower dimensional vector spaces where semantically similar concepts map closer together (by some metric - i.e. cosine similarity) in the lower dimensional space. This of course allows us to generalize without accounting for the various cases explicitly on **loosely structures / unstructured** this can be particularly useful when there is no categorical / strucutral seperation that can be assumed in the data , however this of course has several drawbacks. 
+
+However, this approach can fail in highly structured documents where meaning is tied to explicit layout. For example, in financial tables, relationships between rows and columns are critical, and purely semantic chunking may break these relationships, leading to loss of contextual integrity.
+
+### _Failure Modes Comparison_
+
+- **Template-based chunking fails on loosely structured corpora :**
+  - Assumes consistent structure or predefined fields
+  - Cannot adapt to irregular, noisy, or evolving formats
+  - Leads to incorrect segmentation or missed semantic groupings
+
+- **Embedding-driven semantic segmentation fails on highly structured documents:**
+  - Ignores explicit document structure (tables, sections, headers)
+  - May split logically cohesive units (e.g. rows of a table or financial statements)
+  - Produces chunks that are semantically similar but structurally incorrect, reducing retrieval precision
+
+This trade-off generalizes beyond RAGFlow to any RAG system, where the choice between rule-based and semantic chunking depends on the degree of structure and consistency in the underlying data.
+
+## 3. Hybrid retrieval architecture (10 pts)
 RAGFlow combines lexical (BM25), vector similarity, and re-ranking.
-Formally analyze why hybrid retrieval improves recall and precision. Provide concrete failure cases for:
-Lexical-only
-Vector-only
-Hybrid (edge case)
 
-### 4. Multi-stage retrieval pipeline (10 pts)
+Formally analyze why hybrid retrieval improves recall and precision. 
+
+Provide concrete failure cases for:
+- Lexical-only
+- Vector-only
+- Hybrid (edge case)
+
+## Answer 3)
+
+
+- Lexical-only (BM25) 
+  * BM25 retrieves exact matches and rare terms well
+### $$Score(D,Q) = \sum_{i=1}^{n}IDF(q_{i}) \frac{f(q_{i}, D)(k_{1}+1)}{f(q_{i}, D)+k_{1}(1-b+b\frac{|D|}{avgdl})} $$
+
+- Vector-only
+  *  embeddings retrieve paraphrases and semantically equivalent passages
+### $$Score(D,Q) = \cos(\mathbf{e}_Q,\mathbf{e}_D) = \frac{\mathbf{e}_Q \cdot \mathbf{e}_D}{\|\mathbf{e}_Q\|\|\mathbf{e}_D\|}$$
+- Hybrid 
+  * combining them reduces the chance that one retrieval bias dominates candidate generation 
+  * reranking then filters the enlarged candidate set for final precision
+### $$Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\mathbf{e}_Q \cdot \mathbf{e}_D}{\|\mathbf{e}_Q\|\|\mathbf{e}_D\|}$$
+
+
+
+s.t. $\alpha$ is a tunable parameter based on the use case , $D$ is the document and $q_{i}$ $\epsilon$ $Q$ is a term in the query
+
+**note** $IDF$ is a function that measures the rarity of a term across a document to determine its importance 
+
+Of course these all have limitations which can be deduced from their definitions 
+
+### Failure-Cases
+
+- Lexical-only: 
+  * Vocabulary mismatch: relevant documents may use different terminology than the query (e.g., synonyms, paraphrases, or acronyms)
+  * Vocubalar mismatches can lead to words appearing in the query that literally do not exist in the the searchable corpus.
+  * Lexical search relies entirely on keyword overlap, causing it to fail when synonyms, paraphrasing, or different terminology are used to describe the same concept.
+- Vector-only: 
+  * Highly specific searches like identification hashes for example that carry almost no discernable semantic value by themselves. 
+  * short queries can result in lack of context which leads to poor reasoning about semanitcs that can only be inferred by context. i.e. if I am looking at a resume the word experience may appear in many contexts if the query is just "experience" the user likly wants the experience section but may not reciebve it as there are several singular "experience" instances on a resume that may havea higher cos similarity than the keyword "experiences" for that section of the resume. 
+- Hybrid (edge case) : 
+  *  Score Disparity in Fusion (Score Calibration): A critical failure point occurs when combining results because BM25 scores (often relatively high numbers) and cosine similarity scores (often relatively low numbers) are on completely different scales. Naively merging them (e.g., using Reciprocal Rank Fusion) can improperly weight results, particularly in the "long tail" of search results.
+
+
+### Formal Analysis of why hybrid retrieval improves recall and precision
+
+Let $R_L$ be the set of documents retrieved by lexical search and $R_V$ the set retrieved by vector similarity. In practice:
+
+- BM25 (lexical) minimizes false positives when exact terms are present, but suffers from false negatives when relevant documents use different vocabulary.
+- Vector retrieval reduces false negatives by capturing semantic similarity, but introduces false positives by retrieving loosely related documents in embedding space.
+
+Hybrid retrieval constructs a candidate set $R_H = R_L \cup R_V$, increasing recall by reducing missed relevant documents during initial retrieval. However, this expanded set may contain additional noise.
+
+A downstream reranking stage then applies a more expressive scoring function (e.g., cross-encoder or contextual scoring) over $R_H$, filtering out false positives and restoring precision.
+
+Thus, hybrid retrieval improves:
+- **Recall** via union of complementary retrieval sets
+- **Precision** via reranking over a higher-quality candidate pool
+
+## 4. Multi-stage retrieval pipeline (10 pts)
 RAGFlow decomposes retrieval into candidate generation, re-ranking, and query refinement.
-Why is a multi-stage pipeline superior to a single-pass ANN search? Discuss:
-Recall vs latency trade-off
-Cascading error propagation
 
-### 5. Indexing strategy and storage backends (10 pts)
+Why is a multi-stage pipeline superior to a single-pass ANN search? Discuss:
+- Recall vs latency trade-off
+- Cascading error propagation
+
+## Answer 4)
+
+## 5. Indexing strategy and storage backends (10 pts)
 RAGFlow builds retrieval-optimized indexes rather than relying on generic storage, with support for switching between doc engines including Elasticsearch and Infinity.
 Define design criteria for selecting a backend:
 Elasticsearch-like hybrid store
@@ -124,13 +234,13 @@ Vector-native DB
 Graph-augmented store
 What workloads favor each?
 
-### 6. Query understanding and reformulation (10 pts)
+## 6. Query understanding and reformulation (10 pts)
 RAGFlow incorporates query rewriting and semantic gap handling in its pipeline via its multi-turn optimization feature.
 Why is query transformation (e.g., expansion, decomposition) critical in RAG? Compare:
 Static query to retrieval
 Iterative query refinement (agent-driven)
 
-### 7. Knowledge representation layer (10 pts)
+## 7. Knowledge representation layer (10 pts)
 RAGFlow can construct embeddings, metadata layers, and knowledge graphs.
 Compare three representations:
 Dense vector space
@@ -141,14 +251,14 @@ Compositional reasoning
 Retrieval explainability
 
 
-### 8. Data ingestion pipeline architecture (10 pts)
+## 8. Data ingestion pipeline architecture (10 pts)
 RAGFlow provides an ingestion pipeline that converts heterogeneous data into indexed knowledge.
 Design a robust ingestion system. Address:
 Schema normalization across sources
 Incremental indexing
 Consistency vs throughput trade-offs
 
-### 9. Memory design in RAG systems (10 pts)
+## 9. Memory design in RAG systems (10 pts)
 RAGFlow introduces memory components for long-running interactions, with evolving support across v0.23 and v0.24.
 Compare memory architectures:
 Vector memory (semantic recall)
@@ -156,7 +266,7 @@ Structured memory (SQL/graph)
 Episodic logs (temporal traces)
 
 
-### 10. End-to-end system decomposition (10 pts)
+## 10. End-to-end system decomposition (10 pts)
 RAGFlow spans ingestion, indexing, retrieval, reasoning, and serving (see system architecture).
 Design a microservices architecture for RAGFlow. Specify:
 Stateless vs stateful services
