@@ -363,11 +363,13 @@ This decomposition generalizes to modern RAG and information retrieval systems, 
 
 ## 5. Indexing strategy and storage backends (10 pts)
 RAGFlow builds retrieval-optimized indexes rather than relying on generic storage, with support for switching between doc engines including Elasticsearch and Infinity.
+
+
 Define design criteria for selecting a backend:
-Elasticsearch-like hybrid store
-Vector-native DB
-Graph-augmented store
-What workloads favor each?
+- Elasticsearch-like hybrid store
+- Vector-native DB
+- Graph-augmented store
+- What workloads favor each?
 
 ## 6. Query understanding and reformulation (10 pts)
 RAGFlow incorporates query rewriting and semantic gap handling in its pipeline via its multi-turn optimization feature.
