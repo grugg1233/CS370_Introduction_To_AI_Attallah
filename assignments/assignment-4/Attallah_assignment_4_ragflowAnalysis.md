@@ -95,6 +95,9 @@ However, this approach introduces trade-offs. DeepDoc pipelines are sensitive to
 
 In contrast, naive chunking may be preferable in low-latency or real-time ingestion settings, or when documents are already clean, unstructured text (e.g., logs or plain text corpora), where layout information provides minimal additional value.
 
+---
+#### DeepDoc improves embedding separability by aligning chunks with semantic units
+---
 ## 2. Chunking strategy: template vs semantic (10 pts)
 RAGFlow supports configurable chunking strategies rather than a single method.
 
@@ -541,9 +544,123 @@ graph TD
 
 ## 6. Query understanding and reformulation (10 pts)
 RAGFlow incorporates query rewriting and semantic gap handling in its pipeline via its multi-turn optimization feature.
-Why is query transformation (e.g., expansion, decomposition) critical in RAG? Compare:
-Static query to retrieval
-Iterative query refinement (agent-driven)
+
+Why is query transformation (e.g., expansion, decomposition) critical in RAG?
+
+Compare:
+- Static query to retrieval
+- Iterative query refinement (agent-driven)
+
+
+## Answer 6)
+This question has already been addressed in mathematical detail above (reference q4) however I will clarify conceptually the benefit of query rewriting and semantic gap handling by choosing an query $Q'$ such that: 
+
+
+- expanding semantic coverage (expansion)
+- factorizing intent (decomposition)
+- approximating latent user intent
+
+### Static vs Iterative Query Refinement
+
+- Static query:
+  - Single-pass retrieval
+  - Low latency
+  - Sensitive to wording
+  - Cannot correct errors
+
+- Iterative refinement:
+  - Multi-step query updates
+  - Uses history and intermediate results
+  - Supports decomposition and multi-hop reasoning
+  - Higher cost but significantly more robust
+
+Static queries fail when user intent is ambiguous or underspecified, which iterative refinement explicitly resolves.
+
+
+####  Formulation of Iterative Query Refinement
+has the 
+Optimization objective:
+
+$$
+Q' = \arg\max_{Q'} \mathbb{E}_{D \sim \mathrm{Retrieve}(Q')} \left[Rel(D,Q)\right]
+$$
+
+
+
+where:
+- $\mathcal{H}$ = conversation history  
+- $K$ = auxiliary knowledge (schema, tools, prior retrievals)  
+
+
+
+$$
+Q' = Q \cup \{t_1, t_2, \dots, t_m\}
+$$
+
+so we can write 
+the additive expansion:
+
+$$
+Q' = \arg\max_{Q'} \sum_{t\in Q }\log P(t \mid Q)
+$$
+
+assuming there is some optimal embedding expansion term $t^* = \arg\max_t cos(\vec{e_Q},\vec{e_t})$ where $\vec{e_Q},\vec{e_t}$ are the embedding of the query and candidate term respectively 
+
+
+we can deduce the pseudo relevance feedback (PRF)
+
+$P(t|Q) \approx \sum_{D \in \mathcal{N(Q)} } P(t|D) \cdot P(D|Q)$
+
+Then solving the query decomposition subproblem (factorization) via the factorized retrieval objective: 
+
+we can find the relevance $Rel(D, Q)$ recursively with 
+
+$$Rel(D,Q) \approx \sum_{i=1}^{n} \vec{w_i} \cdot Rel(D, Q_i)$$
+
+where $\vec{w_i}$ is the importance weight
+
+---
+Through chain of though retrieval the model will explore the query decomposition 
+
+$Q \Rightarrow \{Q_1, ..., Q_n\} $
+where each subquery 
+
+$Q_i = f_{\theta}(Q, H_{i-1})$ where $ H_{i-1} $ are the prior reasoning steps 
+
+which means there will be a multi-query retrieval (high computational cost but high accuray reward)
+
+$g_{\theta}(Q) = \{Q'_1,...,Q'_k\}$ and we retrieve from all 
+
+$$ R = \bigcup_{i=1}^k Retrieve(Q'_i) $$
+
+Therefore the Query transformation approximates
+
+$$ 
+Q' \sim P(\hat{\bf{z}}|Q) 
+$$   where  
+
+$ \hat{\bf{z}} $  is the latent (estimated) intent 
+
+---
+### We can now connect back to the RAG objective as 
+
+$$
+P(D | Q') \approx P(D | Q, \vec{z} )
+$$
+
+where $\vec{z}$ is the **true intent**
+
+---
+
+### _Therefore we can conclude the tradeoff formally_
+
+$$
+Total Cost = C_{Transform} + C_{retrieve}
+$$
+
+$$
+\mathbb{E}[Rel] \Uparrow \ as \ Var(Q' | Q) \Uparrow
+$$
 
 
 ## 7. Knowledge representation layer (10 pts)
