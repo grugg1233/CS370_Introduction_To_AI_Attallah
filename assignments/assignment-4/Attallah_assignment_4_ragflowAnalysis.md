@@ -272,3 +272,151 @@ Design a microservices architecture for RAGFlow. Specify:
 Stateless vs stateful services
 Scaling strategy per component
 Failure isolation boundaries
+
+flowchart TB
+
+    %% =========================
+    %% CLIENT / ENTRY LAYER
+    %% =========================
+    U[Users / UI / SDK / API Clients]
+    LB[API Gateway / Load Balancer]
+
+    U --> LB
+
+    %% =========================
+    %% STATELESS SERVICES
+    %% =========================
+    subgraph STLESS[Stateless Services]
+        API[API Service<br/>request handling / auth / routing]
+        ORCH[Orchestrator Service<br/>workflow coordination]
+        QUERY[Query Service<br/>rewrite / decomposition / prompt prep]
+        RET[Retrieval Service<br/>candidate generation]
+        RERANK[Reranking Service]
+        REASON[Reasoning Service<br/>context assembly / LLM calls]
+        SERVE[Serving Service<br/>response formatting / streaming]
+        ADMIN[Admin Service<br/>config / control plane]
+        INGEST[Ingestion Service<br/>pipeline execution]
+        INDEXER[Index Builder Service<br/>chunk / embed / upsert]
+        DEEPDOC[DeepDoc Service<br/>OCR / layout / table parsing]
+    end
+
+    LB --> API
+    API --> ORCH
+    API --> ADMIN
+
+    %% =========================
+    %% STATEFUL SERVICES / STORES
+    %% =========================
+    subgraph STFUL[Stateful Services and Data Stores]
+        META[(Meta DB<br/>datasets / configs / lineage)]
+        MQ[(Message Queue<br/>Redis / RabbitMQ)]
+        OBJ[(Object Store<br/>raw docs / parsed artifacts)]
+        VDB[(Vector Index)]
+        LEX[(Lexical / Hybrid Index<br/>BM25 / Elasticsearch-like)]
+        GRAPH[(Knowledge Graph Store)]
+        CACHE[(Cache<br/>hot queries / embeddings / results)]
+        LOGS[(Observability Store<br/>logs / metrics / traces)]
+    end
+
+    %% =========================
+    %% INGESTION / INDEXING PATH
+    %% =========================
+    ADMIN --> META
+    API --> META
+
+    API --> MQ
+    MQ --> INGEST
+    INGEST --> DEEPDOC
+    INGEST --> OBJ
+    DEEPDOC --> OBJ
+    DEEPDOC --> INDEXER
+    INDEXER --> META
+    INDEXER --> VDB
+    INDEXER --> LEX
+    INDEXER --> GRAPH
+
+    %% =========================
+    %% QUERY / RETRIEVAL / REASONING PATH
+    %% =========================
+    ORCH --> QUERY
+    QUERY --> RET
+    RET --> CACHE
+    RET --> VDB
+    RET --> LEX
+    RET --> GRAPH
+    VDB --> RET
+    LEX --> RET
+    GRAPH --> RET
+    CACHE --> RET
+
+    RET --> RERANK
+    RERANK --> REASON
+    QUERY --> REASON
+    REASON --> SERVE
+    SERVE --> API
+    API --> LB
+
+    %% =========================
+    %% OBSERVABILITY
+    %% =========================
+    API --> LOGS
+    ORCH --> LOGS
+    QUERY --> LOGS
+    RET --> LOGS
+    RERANK --> LOGS
+    REASON --> LOGS
+    SERVE --> LOGS
+    INGEST --> LOGS
+    INDEXER --> LOGS
+    DEEPDOC --> LOGS
+    ADMIN --> LOGS
+
+    %% =========================
+    %% SCALING STRATEGY NOTES
+    %% =========================
+    SCALE1[Scale horizontally:<br/>API / Orchestrator / Query / Retrieval / Rerank / Serving]
+    SCALE2[Scale independently with worker pools:<br/>Ingestion / Indexer / DeepDoc]
+    SCALE3[Scale by partitioning / sharding:<br/>Vector Index / Lexical Index / Graph Store / Meta DB]
+    SCALE4[Use autoscaling for bursty workloads:<br/>Reranking and Reasoning]
+    SCALE5[Queue absorbs spikes and decouples ingestion from online serving]
+
+    LB -.-> SCALE1
+    INGEST -.-> SCALE2
+    STFUL -.-> SCALE3
+    RERANK -.-> SCALE4
+    MQ -.-> SCALE5
+
+    %% =========================
+    %% FAILURE ISOLATION NOTES
+    %% =========================
+    FAIL1[Failure Boundary:<br/>Ingestion failures do not block query serving]
+    FAIL2[Failure Boundary:<br/>Retrieval can degrade gracefully to lexical-only or vector-only]
+    FAIL3[Failure Boundary:<br/>DeepDoc failures affect parsing quality, not the entire control plane]
+    FAIL4[Failure Boundary:<br/>Queue + async workers isolate spikes, retries, and backpressure]
+    FAIL5[Failure Boundary:<br/>Reasoning / reranking failures should not corrupt indexes or metadata]
+
+    INGEST -.-> FAIL1
+    RET -.-> FAIL2
+    DEEPDOC -.-> FAIL3
+    MQ -.-> FAIL4
+    REASON -.-> FAIL5
+
+    %% =========================
+    %% LEGEND
+    %% =========================
+    LEG1[Stateless = horizontally scalable compute layer]
+    LEG2[Stateful = durable storage / index / queue layer]
+
+    STLESS -.-> LEG1
+    STFUL -.-> LEG2
+
+    %% =========================
+    %% STYLING
+    %% =========================
+    classDef stateless fill:#eef7ff,stroke:#1f4e79,stroke-width:1px,color:#000;
+    classDef stateful fill:#fff4e6,stroke:#8a4b08,stroke-width:1px,color:#000;
+    classDef note fill:#f5f5f5,stroke:#666,stroke-dasharray: 5 5,color:#000;
+
+    class API,ORCH,QUERY,RET,RERANK,REASON,SERVE,ADMIN,INGEST,INDEXER,DEEPDOC stateless;
+    class META,MQ,OBJ,VDB,LEX,GRAPH,CACHE,LOGS stateful;
+    class SCALE1,SCALE2,SCALE3,SCALE4,SCALE5,FAIL1,FAIL2,FAIL3,FAIL4,FAIL5,LEG1,LEG2 note;
