@@ -689,10 +689,43 @@ How does each affect:
 ## 8. Data ingestion pipeline architecture (10 pts)
 RAGFlow provides an ingestion pipeline that converts heterogeneous data into indexed knowledge.
 Design a robust ingestion system. Address:
-Schema normalization across sources
-Incremental indexing
-Consistency vs throughput trade-offs
 
+- Schema normalization across sources
+- Incremental indexing
+- Consistency vs throughput trade-offs
+  
+## Answer 8)
+
+The architecture designed follows a simple event-driven pipeline that converts raw, heterogeneous data into retrieval-ready knowledge. Source connectors ingest data and pass it to parsers for extraction. The extracted content is normalized into a consistent schema, then chunked and embedded, and finally written into retrieval indexes that support both semantic and keyword search. Each stage is decoupled with async workers so ingestion can scale without blocking query-time systems.
+
+Different data sources (PDFs, HTML, JSON, chat logs) all produce inconsistent structures, so the system immediately maps everything into a canonical schema after parsing. This includes document ID, source, timestamps, structure (sections, tables), and access controls. Once everything conforms to the same schema, downstream steps like chunking and embedding become simple and predictable, and new data sources only require a parser-to-schema adapter rather than changes to the entire pipeline.
+
+To avoid expensive full reprocessing, the system uses incremental indexing. Source connectors detect changes using timestamps, checksums, or version IDs. New or modified documents are reprocessed, unchanged ones are skipped, and deleted ones are removed or tombstoned from the index. All operations are idempotent, meaning repeated ingestion does not create duplicates. Stable document and chunk IDs combined with upserts ensure consistency, while checkpoints allow recovery without restarting the entire pipeline.
+
+There is a trade-off between freshness and scalability. Fully synchronous ingestion guarantees immediate consistency but does not scale. The architecture designed instead uses asynchronous queues and worker pools, which improves throughput but introduces eventual consistency. This can lead to stale results if updates have not yet been indexed. To manage this, the system applies backpressure to control load, uses dead-letter queues for failures, tracks freshness metadata, and isolates ingestion from query serving so failures do not cascade.
+
+Overall, the design is simple: normalize early, process incrementally, and scale asynchronously. This pattern generalizes well beyond RAGFlow and is standard for any system that needs to turn messy real-world data into reliable retrieval.
+
+```mermaid
+graph TD
+    A[Source Connectors] --> F[Change Detection]
+    F -->|New / Modified| B[Parsing / Extraction]
+    F -->|Unchanged| G[Skip]
+    F -->|Deleted| H[Remove]
+
+    B --> C[Normalization]
+    C --> D[Chunking / Embedding]
+    D --> E[Indexing]
+
+    style A fill:#e3f2fd,stroke:#1565c0,stroke-width:2px,color:#000000
+    style B fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px,color:#000000
+    style C fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#000000
+    style D fill:#fff3e0,stroke:#ef6c00,stroke-width:2px,color:#000000
+    style E fill:#ffebee,stroke:#c62828,stroke-width:2px,color:#000000
+    style F fill:#eceff1,stroke:#37474f,stroke-width:2px,color:#000000
+    style G fill:#f5f5f5,stroke:#9e9e9e,stroke-width:2px,color:#000000
+    style H fill:#ffebee,stroke:#c62828,stroke-width:2px,color:#000000
+```
 ## 9. Memory design in RAG systems (10 pts)
 RAGFlow introduces memory components for long-running interactions, with evolving support across v0.23 and v0.24.
 Compare memory architectures:
