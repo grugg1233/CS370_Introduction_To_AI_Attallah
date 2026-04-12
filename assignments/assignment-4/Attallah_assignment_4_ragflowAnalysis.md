@@ -371,11 +371,180 @@ Define design criteria for selecting a backend:
 - Graph-augmented store
 - What workloads favor each?
 
+## Answer 5)
+
+### Core Design Criteria
+
+Design criteria to select the backend would be based on the **structure of the retrieval problem**, rather than raw performance alone. The key criteria are:
+
+- **Query type**: keyword-heavy, semantic, or relational / multi-hop  
+- **Data structure**: unstructured text, dense embeddings, or structured entities and edges  
+- **Latency requirements**: real-time (<100ms) vs batch-tolerant workloads  
+- **Scale**: corpus size, embedding dimensionality, and query throughput  
+- **Update frequency**: static datasets vs continuously updated indexes  
+- **Explainability**: whether outputs must be justified (e.g., reasoning paths)  
+- **Operational complexity**: indexing cost, system maintenance, and infrastructure overhead  
+
+The backend should align with the dominant retrieval and reasoning pattern of the system. These criteria reflect competing objectives: lexical precision, semantic recall, and relational reasoning are not simultaneously optimized by a single backend.
+
+---
+
+### Elasticsearch-like Hybrid Store
+
+An Elasticsearch-like hybrid store combines **lexical (BM25)** and **vector retrieval** within a unified index.
+
+**Strengths:**
+- Strong **exact-match precision** (IDs, keywords, rare terms)
+- Supports **metadata filtering** and structured queries
+- Handles **mixed queries** (keyword + semantic)
+- Mature ecosystem with scalable indexing and search
+
+**Weaknesses:**
+- Limited support for **explicit relational reasoning**
+- Requires calibration between lexical and vector scoring
+- Less specialized than vector-native systems for large-scale ANN workloads
+
+**Failure modes:**
+- Underperforms on **multi-hop reasoning tasks**
+- Cannot explicitly encode relationships between entities
+- Retrieval may degrade when semantic similarity dominates but lexical overlap is minimal
+
+**Best workloads:**
+- Enterprise document search
+- Policy and contract retrieval
+- Systems requiring filtering over metadata
+- Mixed lexical + semantic retrieval
+
+---
+
+### Vector-Native DB
+
+A vector-native database is optimized for **dense embedding similarity search (ANN)**.
+
+**Strengths:**
+- High **semantic recall**
+- Efficient **approximate nearest neighbor search**
+- Scales effectively with large embedding corpora
+- Robust to paraphrasing and vocabulary mismatch
+
+**Weaknesses:**
+- Weak **exact-match precision** (IDs, codes, literals)
+- Limited support for structured filtering
+- No native support for relational reasoning
+
+**Failure modes:**
+- Fails on queries requiring **exact lexical constraints**
+- May retrieve semantically similar but incorrect results
+- Limited interpretability of retrieval decisions
+
+**Best workloads:**
+- Semantic search and QA
+- Recommendation systems
+- Embedding-driven retrieval pipelines
+
+---
+
+### Graph-Augmented Store
+
+A graph-augmented store represents data as **entities (nodes) and relationships (edges)**.
+
+**Strengths:**
+- Enables **multi-hop reasoning**
+- Captures **explicit relationships between entities**
+- Provides strong **explainability via traversal paths**
+- Suitable for structured and semi-structured knowledge
+
+**Weaknesses:**
+- Higher **operational and modeling complexity**
+- Requires entity extraction and schema design
+- Less efficient for large-scale unstructured text retrieval
+
+**Failure modes:**
+- Overhead is unnecessary for simple document retrieval
+- Performance degrades if relationships are sparse or noisy
+- Complex ingestion pipelines increase system fragility
+
+**Best workloads:**
+- Knowledge graph applications
+- Entity-centric QA
+- Compliance and fraud detection
+- Agent systems requiring reasoning chains
+
+---
+
+### Workload Fit and Trade-offs
+
+Each backend emphasizes a different retrieval capability:
+
+- **Hybrid store** → balances **lexical precision and semantic recall**  
+- **Vector DB** → maximizes **semantic recall and ANN efficiency**  
+- **Graph store** → enables **relational reasoning and interpretability**
+
+Key trade-offs:
+
+- **Lexical precision vs semantic recall**  
+  - Hybrid preserves exact matches  
+  - Vector prioritizes semantic similarity  
+
+- **Latency vs capability**  
+  - Vector DBs provide the lowest latency for ANN  
+  - Hybrid introduces moderate overhead but improves robustness  
+  - Graph systems increase latency due to traversal and reasoning  
+
+- **Flexibility vs complexity**  
+  - Hybrid is general-purpose  
+  - Vector is specialized  
+  - Graph is the most expressive but also the most complex  
+
+---
+
+### Selective Routing (Practical Deployment Pattern)
+
+In practice, these backends are not always queried simultaneously. A more efficient approach is **selective routing**, where the system chooses the appropriate backend based on the query type.
+
+**Examples:**
+
+- **Keyword-heavy query**  
+  "error code 0x80070005"  
+  => Hybrid store (BM25 dominates due to exact token matching)
+
+- **Semantic query**  
+  "why does my model overfit"  
+  => Vector DB (semantic similarity dominates)
+
+- **Relational query**  
+  "who manages the team that owns service X"  
+  => Graph store (requires multi-hop reasoning over entities)
+
+**Why this works:**
+- Minimizes latency by avoiding unnecessary backend calls  
+- Reduces noise from irrelevant retrieval signals  
+- Maintains separation of retrieval responsibilities  
+
+This reflects a broader principle: backend selection is **query-dependent**, not static.
+
+This leads to a compositional retrieval architecture, where different backends are used conditionally or combined to balance efficiency, recall, and reasoning capability.
+
+In practice:
+- Hybrid is the strongest general-purpose default  
+- Vector is optimal for embedding-first systems  
+- Graph is optimal for reasoning-centric systems  
+
+
+```mermaid
+graph TD
+    Q[Query] --> S[Backend Selection]
+    S --> H[Hybrid Store<br/>enterprise search / filters]
+    S --> V[Vector DB<br/>semantic similarity at scale]
+    S --> G[Graph Store<br/>entity relations / multi-hop]
+```
+
 ## 6. Query understanding and reformulation (10 pts)
 RAGFlow incorporates query rewriting and semantic gap handling in its pipeline via its multi-turn optimization feature.
 Why is query transformation (e.g., expansion, decomposition) critical in RAG? Compare:
 Static query to retrieval
 Iterative query refinement (agent-driven)
+
 
 ## 7. Knowledge representation layer (10 pts)
 RAGFlow can construct embeddings, metadata layers, and knowledge graphs.
