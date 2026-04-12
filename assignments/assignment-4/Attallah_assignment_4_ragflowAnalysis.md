@@ -665,13 +665,25 @@ $$
 
 ## 7. Knowledge representation layer (10 pts)
 RAGFlow can construct embeddings, metadata layers, and knowledge graphs.
+
 Compare three representations:
-Dense vector space
-Relational schema
-Knowledge graph
+
+- Dense vector space
+- Relational schema
+- Knowledge graph
+
 How does each affect:
-Compositional reasoning
-Retrieval explainability
+- Compositional reasoning
+- Retrieval explainability
+
+
+## Answer 7)
+| Representation        | Compositional Reasoning                                                                 | Retrieval Explainability                                                       | Strengths                                                                 | Weaknesses                                                                 | Failure Modes                                                                 |
+|---------------------|------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|--------------------------------------------------------------------------|----------------------------------------------------------------------------|-------------------------------------------------------------------------------|
+| Dense Vector Space  | Implicit composition via embedding similarity and model representations; difficult to explicitly trace multi-step reasoning | Low; based on similarity scores (e.g., cosine similarity) with no explicit reasoning path | Strong semantic generalization; robust to paraphrasing; scalable ANN retrieval | Poor interpretability; weak on exact constraints; no explicit structure     | Fails on exact match queries (IDs, codes); may retrieve semantically similar but incorrect results |
+| Relational Schema   | Moderate; supports compositional reasoning through joins and structured queries          | Medium to high; reasoning paths visible through schema relationships and joins | Strong for structured data; precise filtering; deterministic queries      | Limited semantic understanding; rigid schema; poor handling of unstructured data | Fails on ambiguous or natural language queries; cannot capture implicit relationships              |
+| Knowledge Graph     | Strong; enables explicit multi-hop reasoning and path-based inference                    | High; reasoning is traceable via graph traversal paths                         | Excellent for relational reasoning; interpretable; supports complex queries | High complexity; requires schema design and entity extraction; harder to scale | Fails when graph is sparse, incomplete, or noisy; expensive to maintain and update                |
+
 
 
 ## 8. Data ingestion pipeline architecture (10 pts)
