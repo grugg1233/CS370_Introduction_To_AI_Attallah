@@ -223,122 +223,143 @@ RAGFlow decomposes retrieval into candidate generation, re-ranking, and query re
 Why is a multi-stage pipeline superior to a single-pass ANN search? Discuss:
 - Recall vs latency trade-off
 - Cascading error propagation
-
 ## Answer 4)
 
 ### Recall vs Latency Trade-off
 
 A single-pass ANN search optimizes for latency by performing a single approximate nearest neighbor lookup:
 
-- Time complexity is sublinear due to index pruning
-- However, retrieval is limited to embedding similarity alone
+- Time complexity is sublinear due to index pruning  
+- However, retrieval is limited to embedding similarity alone  
 
 This leads to:
-- High speed
-- But reduced precision and sensitivity to query phrasing
+- High speed  
+- Reduced precision and sensitivity to query phrasing  
 
 In contrast, a multi-stage pipeline improves recall and precision through:
 
-1. **Query refinement** : expands or rewrites the query, increasing recall  
-2. **Candidate generation** : retrieves a broader candidate set (hybrid lexical + vector)  
-3. **Reranking** : applies a more expressive model to improve precision  
+1. **Query refinement**: expands or rewrites the query, increasing recall  
+2. **Candidate generation**: retrieves a broader candidate set (hybrid lexical + vector)  
+3. **Reranking**: applies a more expressive model to improve precision  
 
 Thus:
 - Multi-stage pipelines trade **higher latency** for **significantly improved retrieval quality**
 
-  
+---
+
 ### Cascading Error Propagation
 
 Multi-stage pipelines introduce sequential dependencies:
 
-- Errors in query refinement can distort the retrieval space
-- Poor candidate generation limits what reranking can recover
-- Reranking errors affect final context selection
+- Errors in query refinement can distort the retrieval space  
+- Poor candidate generation limits what reranking can recover  
+- Reranking errors affect final context selection  
 
 Thus, errors propagate downstream and can compound.
 
 In contrast, single-pass ANN retrieval has no cascading stages:
-- Errors are isolated to embedding similarity mismatch
-- But it lacks corrective mechanisms
+- Errors are isolated to embedding similarity mismatch  
+- It lacks corrective mechanisms  
 
 Therefore:
-- ANN is more robust structurally
-- Multi-stage pipelines are more powerful but require careful design
+- ANN is more robust structurally  
+- Multi-stage pipelines are more powerful but require careful design  
 
-### _Technical breakdown of both processes and formal analysis:_
+---
 
+### Technical Breakdown and Formal Analysis
 
-The design of RAGFlow as mentioned above incorporates the following 3 stages: 
+The RAGFlow pipeline can be written as:
 
-### $$ Q \Rightarrow Q' \Rightarrow Retrieve(Q') \Rightarrow Rerank \Rightarrow Retrieval $$
+$$
+Q \Rightarrow Q' \Rightarrow \mathrm{Retrieve}(Q') \Rightarrow \mathrm{Rerank} \Rightarrow \mathrm{Final\ Retrieval}
+$$
 
+---
 
-* ### Candidate generation (hybrid mode)
+#### Candidate Generation (Hybrid Retrieval)
 
-### $$Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\vec{e}_Q \cdot \vec{e}_D}{\|\vec{e}_Q\|\|\vec{e}_D\|}$$
+$$
+Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\vec{e}_Q \cdot \vec{e}_D}{\|\vec{e}_Q\|\|\vec{e}_D\|}
+$$
 
-where the defaults from ragflow are $\alpha$ = 0.3 , and a chunk is only kept if solves s.t. $score(D,Q) \ge \tau$ where $\tau$ is a user defined threshold 
+where:
+- $\alpha = 0.3$ (default weighting)  
+- $Score(D,Q) \ge \tau$ filters candidates  
 
+---
 
+#### Re-ranking (Cross-Encoder)
 
-* ###  Re-ranking (trained model - task specific)
-### $$ Score_{rerank}(D,Q) = f_{\theta}(Q,D) = \vec{w}^{T} CLS(Encoder([Q; D])) $$
+$$
+Score_{\text{rerank}}(D,Q) = f_{\theta}(Q,D) = \vec{w}^{T} \phi\big(Encoder([Q; D])\big)
+$$
 
-**note** the encoder takes the query and document jointly 
+where $\phi$ is a pooling function (e.g., attention pooling):
 
-where $CLS$ can be attention pooling or generic $\phi$
+$$
+\phi(H) = \sum_{t=1}^{T} a_t H_t, \quad a_t = \text{softmax}(u^{T} H_t)
+$$
 
-if attention pooling then we can write: 
+Re-ranking shifts retrieval from independent embedding similarity to joint query-document reasoning.
 
-### $$\phi(H) = \sum_{t=1}^{T} a_{t}H_{t} $$ 
- 
-where $ a_{t} = softmax(u^{T} H_{t}) $
+---
 
+#### Query Refinement
 
+$$
+Q' = g_\theta(Q, \mathcal{H}, K)
+$$
 
-Reranking shifts retrieval from independent embedding similarity to joint query-document reasoning, trading compute cost for significantly improved relevance.
+where:
+- $\mathcal{H}$ = conversation history  
+- $K$ = auxiliary knowledge (schema, tools, prior retrievals)  
 
-* ### Query refinement.
+Expansion form:
 
-### $$ Q' = g_\theta(Q, 𝓗 , K)$$
+$$
+Q' = Q \cup \{t_1, t_2, \dots, t_m\}
+$$
 
-where: 
-* $g_\theta$ is a refinement function or the learned model ~ Re-ranking 
-* 𝓗 is an optional conversation history 
-* $K$ is optional knowledge (schema, tools, past retrievals) 
+Optimization objective:
 
-so we can write : 
+$$
+Q' = \arg\max_{Q'} \mathbb{E}_{D \sim \mathrm{Retrieve}(Q')} \left[Rel(D,Q)\right]
+$$
 
+---
 
-$$ Q' = Q \ \cup \ \{t_1, t_2 , ... , t_m\} $$
+### ANN Retrieval
 
-Add the semantically relevant terms 
-which will **improve recall** and **capture synonyms**
+Given:
+- Query embedding $\vec{e}_Q \in \mathbb{R}^d$  
+- Document embeddings $\{\vec{e}_1, \dots, \vec{e}_n\}$  
 
-so we can understand query refinemen  as an the optimization objective over $Rel$ which is the relevance of retrieved $Q'$ 
+Top-$k$ retrieval:
 
-### $$Q' = \arg\max_{Q'} \mathbb{E}_{D \sim Retrieve(Q')} \; [Rel(D,Q)]$$
+$$
+\mathcal{N}_k(Q) = \arg\max_{D_i \in \mathcal{D}}^{k} \cos(\vec{e}_Q, \vec{e}_{D_i})
+$$
 
-### ANN : 
+Exact retrieval:
 
-Given a query embedding $\vec{e_Q} \in \R^d$ and a set of document embeddings  $ \{\vec{e_1},...,\vec{e_n}\}$ the goal is 
+$$
+\mathcal{N}^{\text{Exact}}_k(Q) = \arg\max_{D_i \in \mathcal{D}} \cos(\vec{e}_Q, \vec{e}_{D_i})
+$$
 
-### $$ \mathcal{N}_k(Q) = \arg\max_{D_i \in \mathcal{D}}^{k} \cos(\vec{e}_Q, \vec{e}_{D_i})$$
+ANN optimization:
 
-Whereas the Exact retrieval an $O(N)$ per query operation would be 
+$$
+\min_{S(Q)} |S(Q)| \quad \text{s.t.} \quad Recall(\mathcal{N}^{ANN}_k, \mathcal{N}^{Exact}_k) \approx 1
+$$
 
-### $$ \mathcal N^{Exact}_k (Q)  = \arg\max_{D_{i}} \ cos(\vec{e_Q}, \vec{e_D})\ ; \ \forall n \in N$$ 
+ANN replaces exhaustive similarity search with index-guided search over a reduced candidate set, achieving sublinear latency while maintaining high recall.
 
+---
 
-The core trade off for ANN is solving: 
+### Generalization
 
-### $$ \min_{S(Q)} |S(Q)| \ s.t. \ Recall( \mathcal N^{ANN}_{k} , N^{Exact}_{k}) \approx 1 $$
-
-
-ANN replaces exhaustive similarity search with index-guided search over a reduced candidate set, trading exact optimality for sublinear latency while maintaining high recall.
-
-This decomposition generalizes to all modern RAG and information retrieval systems, where multi-stage pipelines are used to balance efficiency (ANN search) with effectiveness (reranking and refinement).
-
+This decomposition generalizes to modern RAG and information retrieval systems, where multi-stage pipelines balance efficiency (ANN search) with effectiveness (reranking and query refinement).
 
 ## 5. Indexing strategy and storage backends (10 pts)
 RAGFlow builds retrieval-optimized indexes rather than relying on generic storage, with support for switching between doc engines including Elasticsearch and Infinity.
