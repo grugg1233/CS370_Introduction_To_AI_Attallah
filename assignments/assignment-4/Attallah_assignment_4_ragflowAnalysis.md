@@ -277,149 +277,349 @@ Failure isolation boundaries
 flowchart TB
 
     %% =========================
-    %% CLIENT / ENTRY LAYER
+    %% EXTERNAL ACCESS
     %% =========================
-    U[Users / UI / SDK / API Clients]
-    LB[API Gateway / Load Balancer]
-
-    U --> LB
+    subgraph EXT[External Access]
+        Clients["Clients / SDKs / UI<br/>Role: External clients<br/>State Class: Stateless"]
+        LB{"Nginx Load Balancer<br/>Role: Edge entrypoint<br/>State Class: Stateless<br/>Scaling: Horizontal autoscaling"}
+    end
 
     %% =========================
     %% STATELESS SERVICES
     %% =========================
-    subgraph STLESS[Stateless Services]
-        API[API Service<br/>request handling / auth / routing]
-        ORCH[Orchestrator Service<br/>workflow coordination]
-        QUERY[Query Service<br/>rewrite / decomposition / prompt prep]
-        RET[Retrieval Service<br/>candidate generation]
-        RERANK[Reranking Service]
-        REASON[Reasoning Service<br/>context assembly / LLM calls]
-        SERVE[Serving Service<br/>response formatting / streaming]
-        ADMIN[Admin Service<br/>config / control plane]
-        INGEST[Ingestion Service<br/>pipeline execution]
-        INDEXER[Index Builder Service<br/>chunk / embed / upsert]
-        DEEPDOC[DeepDoc Service<br/>OCR / layout / table parsing]
+    subgraph STATELESS[Stateless Services]
+        API["API Gateway<br/>Role: Request routing, auth, serving entry<br/>State Class: Stateless<br/>Scaling: Horizontal Pod Autoscaling<br/>Failure Isolation: Edge circuit breakers and timeout boundary"]
+
+        Admin["Admin Service<br/>Role: Control plane and system administration<br/>State Class: Stateless<br/>Scaling: Horizontal replicas<br/>Failure Isolation: Control-plane boundary"]
+
+        QueryOrch["Query Orchestrator<br/>Role: Retrieval and reasoning coordination<br/>State Class: Stateless<br/>Scaling: Horizontal on CPU, optional GPU workers for bursty workloads<br/>Failure Isolation: Query-path boundary"]
+
+        Ingest["Ingestion Workers<br/>Role: Background ingestion jobs<br/>State Class: Stateless<br/>Scaling: Independent worker pool<br/>Failure Isolation: Async ingestion boundary"]
+
+        DeepDoc["DeepDoc Pipeline<br/>Role: Layout, OCR, table extraction<br/>State Class: Stateless<br/>Scaling: CPU/GPU worker pool<br/>Failure Isolation: Parsing boundary"]
+
+        Indexer["Index Builder<br/>Role: Embedding, chunk upsert, index writes<br/>State Class: Stateless<br/>Scaling: Independent worker pool<br/>Failure Isolation: Indexing boundary"]
     end
 
+    %% =========================
+    %% STATEFUL SERVICES
+    %% =========================
+    subgraph STATEFUL[Stateful Services / Data Layer]
+        MQ[("Message Queue<br/>Role: Async handoff and backpressure control<br/>State Class: Stateful<br/>Scaling: Replicated brokers / partitions<br/>Failure Isolation: Queue decouples ingestion from serving<br/>Examples: Redis, RabbitMQ")]
+
+        MetaDB[("Metadata DB<br/>Role: Metadata, configs, lineage<br/>State Class: Stateful<br/>Scaling: Primary-replica, read replicas<br/>Failure Isolation: Metadata boundary<br/>Examples: PostgreSQL, MySQL")]
+
+        ObjStore[("Object Storage<br/>Role: Raw files and parsed artifacts<br/>State Class: Stateful<br/>Scaling: Replication / erasure-coded storage<br/>Failure Isolation: Storage boundary<br/>Examples: MinIO, Ceph")]
+
+        Indices[("Retrieval Indices<br/>Role: Vector + lexical retrieval layer<br/>State Class: Stateful<br/>Scaling: Sharding and replication<br/>Failure Isolation: Retrieval boundary, degraded search possible<br/>Examples: Elasticsearch, Infinity, OpenSearch")]
+
+        Model["LLM Providers<br/>Role: Reranking and generation backend<br/>State Class: External / Stateful<br/>Scaling: GPU pool or managed API autoscaling<br/>Failure Isolation: Provider boundary<br/>Examples: OpenAI, vLLM, Llama"]
+    end
+
+    %% =========================
+    %% FAILURE ISOLATION BOUNDARIES
+    %% =========================
+    F_Ingest["Failure Isolation Boundary<br/>Ingestion failures do not block online query serving"]
+    F_Retrieve["Failure Isolation Boundary<br/>Retrieval can degrade gracefully if one index path is unavailable"]
+    F_Model["Failure Isolation Boundary<br/>Model / reasoning failures must not corrupt metadata or indexes"]
+
+    %% =========================
+    %% PRIMARY FLOWS
+    %% =========================
+    Clients --> LB
     LB --> API
-    API --> ORCH
-    API --> ADMIN
+    LB --> Admin
 
-    %% =========================
-    %% STATEFUL SERVICES / STORES
-    %% =========================
-    subgraph STFUL[Stateful Services and Data Stores]
-        META[(Meta DB<br/>datasets / configs / lineage)]
-        MQ[(Message Queue<br/>Redis / RabbitMQ)]
-        OBJ[(Object Store<br/>raw docs / parsed artifacts)]
-        VDB[(Vector Index)]
-        LEX[(Lexical / Hybrid Index<br/>BM25 / Elasticsearch-like)]
-        GRAPH[(Knowledge Graph Store)]
-        CACHE[(Cache<br/>hot queries / embeddings / results)]
-        LOGS[(Observability Store<br/>logs / metrics / traces)]
-    end
+    %% Query path
+    API --> QueryOrch
+    QueryOrch --> Indices
+    QueryOrch --> Model
 
-    %% =========================
-    %% INGESTION / INDEXING PATH
-    %% =========================
-    ADMIN --> META
-    API --> META
+    %% Ingestion path
+    API -. "async handoff" .-> MQ
+    MQ -. "triggers" .-> Ingest
+    Ingest ==> DeepDoc
+    DeepDoc ==> Indexer
 
-    API --> MQ
-    MQ --> INGEST
-    INGEST --> DEEPDOC
-    INGEST --> OBJ
-    DEEPDOC --> OBJ
-    DEEPDOC --> INDEXER
-    INDEXER --> META
-    INDEXER --> VDB
-    INDEXER --> LEX
-    INDEXER --> GRAPH
+    %% Persistence path
+    Admin --> MetaDB
+    Indexer ==> MetaDB
+    Indexer ==> ObjStore
+    Indexer ==> Indices
 
-    %% =========================
-    %% QUERY / RETRIEVAL / REASONING PATH
-    %% =========================
-    ORCH --> QUERY
-    QUERY --> RET
-    RET --> CACHE
-    RET --> VDB
-    RET --> LEX
-    RET --> GRAPH
-    VDB --> RET
-    LEX --> RET
-    GRAPH --> RET
-    CACHE --> RET
-
-    RET --> RERANK
-    RERANK --> REASON
-    QUERY --> REASON
-    REASON --> SERVE
-    SERVE --> API
-    API --> LB
-
-    %% =========================
-    %% OBSERVABILITY
-    %% =========================
-    API --> LOGS
-    ORCH --> LOGS
-    QUERY --> LOGS
-    RET --> LOGS
-    RERANK --> LOGS
-    REASON --> LOGS
-    SERVE --> LOGS
-    INGEST --> LOGS
-    INDEXER --> LOGS
-    DEEPDOC --> LOGS
-    ADMIN --> LOGS
-
-    %% =========================
-    %% SCALING STRATEGY NOTES
-    %% =========================
-    SCALE1[Scale horizontally:<br/>API / Orchestrator / Query / Retrieval / Rerank / Serving]
-    SCALE2[Scale independently with worker pools:<br/>Ingestion / Indexer / DeepDoc]
-    SCALE3[Scale by partitioning / sharding:<br/>Vector Index / Lexical Index / Graph Store / Meta DB]
-    SCALE4[Use autoscaling for bursty workloads:<br/>Reranking and Reasoning]
-    SCALE5[Queue absorbs spikes and decouples ingestion from online serving]
-
-    LB -.-> SCALE1
-    INGEST -.-> SCALE2
-    STFUL -.-> SCALE3
-    RERANK -.-> SCALE4
-    MQ -.-> SCALE5
-
-    %% =========================
-    %% FAILURE ISOLATION NOTES
-    %% =========================
-    FAIL1[Failure Boundary:<br/>Ingestion failures do not block query serving]
-    FAIL2[Failure Boundary:<br/>Retrieval can degrade gracefully to lexical-only or vector-only]
-    FAIL3[Failure Boundary:<br/>DeepDoc failures affect parsing quality, not the entire control plane]
-    FAIL4[Failure Boundary:<br/>Queue + async workers isolate spikes, retries, and backpressure]
-    FAIL5[Failure Boundary:<br/>Reasoning / reranking failures should not corrupt indexes or metadata]
-
-    INGEST -.-> FAIL1
-    RET -.-> FAIL2
-    DEEPDOC -.-> FAIL3
-    MQ -.-> FAIL4
-    REASON -.-> FAIL5
-
-    %% =========================
-    %% LEGEND
-    %% =========================
-    LEG1[Stateless = horizontally scalable compute layer]
-    LEG2[Stateful = durable storage / index / queue layer]
-
-    STLESS -.-> LEG1
-    STFUL -.-> LEG2
+    %% Boundary annotations
+    MQ -.-> F_Ingest
+    Indices -.-> F_Retrieve
+    Model -.-> F_Model
 
     %% =========================
     %% STYLING
     %% =========================
-    classDef stateless fill:#eef7ff,stroke:#1f4e79,stroke-width:1px,color:#000;
-    classDef stateful fill:#fff4e6,stroke:#8a4b08,stroke-width:1px,color:#000;
-    classDef note fill:#f5f5f5,stroke:#666,stroke-dasharray: 5 5,color:#000;
+    classDef stateless fill:#f9f9f9,stroke:#333333,stroke-width:1px,color:#000000;
+    classDef stateful fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000;
+    classDef gateway fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#000000;
+    classDef failure fill:#ffebee,stroke:#c62828,stroke-width:2px,color:#b71c1c;
 
-    class API,ORCH,QUERY,RET,RERANK,REASON,SERVE,ADMIN,INGEST,INDEXER,DEEPDOC stateless;
-    class META,MQ,OBJ,VDB,LEX,GRAPH,CACHE,LOGS stateful;
-    class SCALE1,SCALE2,SCALE3,SCALE4,SCALE5,FAIL1,FAIL2,FAIL3,FAIL4,FAIL5,LEG1,LEG2 note;
+    class Clients,API,Admin,QueryOrch,Ingest,DeepDoc,Indexer stateless;
+    class MQ,MetaDB,ObjStore,Indices,Model stateful;
+    class LB gateway;
+    class F_Ingest,F_Retrieve,F_Model failure;
+```
+
+```mermaid
+graph TD
+    %% =========================
+    %% EXTERNAL ACCESS
+    %% =========================
+    subgraph External_Access [External Access Layer]
+        Clients("Clients / SDKs / UI<br/>External clients")
+        LB{"Nginx Load Balancer<br/>Stateless, autoscales horizontally"}
+    end
+
+    %% =========================
+    %% CORE SERVICES
+    %% =========================
+    subgraph Core_Services [Core Services & Orchestration]
+        API("API Gateway<br/>Stateless edge router with circuit breakers")
+        Admin("Admin Service<br/>Stateless control plane")
+        QueryOrch("Query Orchestrator<br/>Stateless retrieval + reasoning coordinator<br/>Scales on CPUs / GPUs")
+    end
+
+    %% =========================
+    %% SPECIALIZED PROCESSING
+    %% =========================
+    subgraph Processing [DeepDoc & Ingestion Engine]
+        Ingest("Ingestion Workers<br/>Stateless background jobs")
+        DeepDoc("DeepDoc Pipeline<br/>(Layout, OCR, Tables)<br/>CPU / GPU worker pool")
+        Indexer("Index Builder<br/>Stateless worker pool")
+    end
+
+    %% =========================
+    %% DATA AND MODEL LAYER
+    %% =========================
+    subgraph Data_Layer [Data & Model Layer]
+        MQ[("Message Queue<br/>Stateful, replicated<br/>(Redis, RabbitMQ)")]
+        MetaDB[("Metadata DB<br/>Stateful, replicated<br/>(PostgreSQL, MySQL)")]
+        ObjStore[("Object Storage<br/>Stateful, replicated<br/>(MinIO, Ceph)")]
+        Indices[("Retrieval Indices<br/>Sharded vector + lexical data<br/>(Elasticsearch, Infinity, OpenSearch)")]
+        Model("LLM Providers<br/>External or local GPU pools<br/>(OpenAI, vLLM, Llama)")
+        Failure("Failure Isolation Boundary<br/>Queue decouples ingestion from serving;<br/>query path can continue during indexing lag")
+    end
+
+    %% =========================
+    %% CONNECTIONS
+    %% =========================
+    Clients --> LB
+    LB --> API
+    LB --> Admin
+
+    API --> QueryOrch
+    QueryOrch --> Indices
+    QueryOrch --> Model
+
+    API -. "Async handoff" .-> MQ
+    MQ -. "Triggers" .-> Ingest
+    Ingest ==> DeepDoc
+    DeepDoc ==> Indexer
+
+    Admin --> MetaDB
+    Indexer ==> MetaDB
+    Indexer ==> ObjStore
+    Indexer ==> Indices
+
+    MQ -.-> Failure
+
+    %% =========================
+    %% STYLING
+    %% =========================
+    classDef datastore fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000;
+    classDef compute fill:#f9f9f9,stroke:#333333,stroke-width:1px,color:#000000;
+    classDef gateway fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#000000;
+
+    class MQ,MetaDB,ObjStore,Indices datastore;
+    class Clients,API,Admin,QueryOrch,Ingest,DeepDoc,Indexer,Model,Failure compute;
+    class LB gateway;
+```
+
+
+```mermaid
+graph TD
+    %% =========================
+    %% EXTERNAL ACCESS
+    %% =========================
+    subgraph External_Access [External Access Layer]
+        Clients("Clients, SDKs & UI<br/>Stateless user interfaces")
+        LB{"Nginx Load Balancer<br/>Autoscales horizontally"}
+    end
+
+    %% =========================
+    %% CORE SERVICES
+    %% =========================
+    subgraph Core_Services [Core Services & Orchestration]
+        API("API Gateway<br/>Stateless edge router with circuit breakers")
+        Admin("Admin Service<br/>Stateless control plane")
+        QueryOrch("Query & Reasoning<br/>Stateless, scales on CPUs/GPUs")
+    end
+
+    %% =========================
+    %% SPECIALIZED PROCESSING
+    %% =========================
+    subgraph Processing [DeepDoc & Ingestion Engine]
+        Ingest("Ingestion Workers<br/>Stateless background jobs")
+        DeepDoc("DeepDoc Pipeline<br/>(Layout, OCR, Tables)<br/>GPU/CPU workers")
+        Indexer("Index Builder<br/>Stateless worker pool")
+    end
+
+    %% =========================
+    %% DATA AND MODEL LAYER
+    %% =========================
+    subgraph Data_Layer [Data & Model Layer]
+        MQ[("Message Queues<br/>Stateful & replicated<br/>(Redis, RabbitMQ)")]
+        MetaObj[("Databases & Object Storage<br/>Replicated metadata & files<br/>(PostgreSQL, MinIO)")]
+        Indices[("Retrieval Indices<br/>Sharded vector & lexical data<br/>(Elasticsearch, Infinity)")]
+        Model("LLM Providers<br/>External or local GPU pools<br/>(OpenAI, vLLM, Llama)")
+    end
+
+    %% =========================
+    %% CONNECTIONS
+    %% =========================
+    
+    %% Inbound
+    Clients --> LB
+    LB --> API
+    LB --> Admin
+
+    %% Synchronous Query Path
+    API ==> QueryOrch
+    QueryOrch --> Indices
+    QueryOrch --> Model
+
+    %% Asynchronous Ingestion Path
+    API -. "Async handoff" .-> MQ
+    MQ -. "Triggers" .-> Ingest
+    Ingest ==> DeepDoc
+    DeepDoc ==> Indexer
+
+    %% State & Storage Persistence
+    Admin --> MetaObj
+    Indexer ==> MetaObj
+    Indexer ==> Indices
+
+    %% =========================
+    %% STYLING (Forced black text for legibility)
+    %% =========================
+    classDef datastore fill:#e1f5fe,stroke:#01579b,stroke-width:2px,color:#000000;
+    classDef compute fill:#f9f9f9,stroke:#333333,stroke-width:1px,color:#000000;
+    classDef gateway fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#000000;
+    
+    class MQ,MetaObj,Indices datastore;
+    class Clients,API,Admin,QueryOrch,Ingest,DeepDoc,Indexer,Model compute;
+    class LB gateway;
+```
+
+
+
+```mermaid
+flowchart TB
+
+    %% =========================
+    %% EXTERNAL ACCESS
+    %% =========================
+    subgraph EXT[External Access]
+        U[Users / UI / SDK / API Clients]
+        LB{Load Balancer}
+    end
+
+    U --> LB
+
+    %% =========================
+    %% CORE SERVICES
+    %% =========================
+    subgraph CORE[Core Services]
+        API[API Service<br/>State: Stateless<br/>Scale: HPA<br/>Isolate: Edge / Circuit Breakers]
+        ORCH[Orchestrator Service<br/>State: Stateless<br/>Scale: HPA<br/>Isolate: Workflow Boundary]
+        QUERY[Query Service<br/>State: Stateless<br/>Scale: HPA<br/>Isolate: Query Boundary]
+        RET[Retrieval Service<br/>State: Stateless<br/>Scale: HPA<br/>Isolate: Retrieval Boundary]
+        REASON[Reasoning Service<br/>State: Stateless<br/>Scale: GPU + HPA<br/>Isolate: Model Boundary]
+        ADMIN[Admin Service<br/>State: Stateless<br/>Scale: HPA<br/>Isolate: Control Plane]
+        INGEST[Ingestion Service<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Async Boundary]
+        INDEXER[Index Builder Service<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Index Boundary]
+    end
+
+    %% =========================
+    %% DATA AND MODEL LAYER
+    %% =========================
+    subgraph DATA[Data and Model Layer]
+        MQ[(Message Queue<br/>State: Stateful<br/>Scale: Replicas<br/>Isolate: Backpressure Boundary<br/>Includes: Redis / RabbitMQ)]
+        META[(Meta DB<br/>State: Stateful<br/>Scale: Primary + Replica<br/>Isolate: Metadata Boundary<br/>Includes: MySQL / PostgreSQL / SQL Server)]
+        OBJ[(Object Store<br/>State: Stateful<br/>Scale: Replica / Erasure Coding<br/>Isolate: Storage Boundary<br/>Includes: MinIO / Ceph)]
+        VDB[(Vector Index<br/>State: Stateful<br/>Scale: Shard<br/>Isolate: Retrieval Boundary)]
+        LEX[(Lexical Index<br/>State: Stateful<br/>Scale: Shard<br/>Isolate: Retrieval Boundary<br/>Includes: Elasticsearch / OpenSearch / Infinity)]
+        MODEL[(Model Provider<br/>State: External / Stateful<br/>Scale: GPU Pool<br/>Isolate: Provider Boundary<br/>Includes: OpenAI / Llama / vLLM / Claude)]
+    end
+
+    %% =========================
+    %% SPECIALIZED PROCESSING
+    %% =========================
+    subgraph DEEP[Specialized Processing: DeepDoc]
+        DD[DeepDoc Service<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Parsing Boundary]
+        LAYOUT[Document Layout Analyze<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Parsing Step]
+        OCR[OCR<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Parsing Step]
+        TABLE[Table Recognition<br/>State: Stateless<br/>Scale: Worker Pool<br/>Isolate: Parsing Step]
+    end
+
+    %% =========================
+    %% QUERY PATH
+    %% =========================
+    LB --> API
+    API --> ORCH
+    API --> ADMIN
+    ORCH --> QUERY
+    QUERY --> RET
+    RET --> REASON
+    REASON --> MODEL
+    REASON --> API
+
+    %% =========================
+    %% INGESTION PATH
+    %% =========================
+    API -.-> MQ
+    MQ -.-> INGEST
+    INGEST --> DD
+    DD --> LAYOUT
+    DD --> OCR
+    LAYOUT --> TABLE
+    OCR --> TABLE
+    TABLE --> INDEXER
+
+    %% =========================
+    %% DATA ACCESS
+    %% =========================
+    ADMIN --> META
+    API --> META
+    INGEST ==> OBJ
+    INDEXER ==> OBJ
+    INDEXER --> META
+    INDEXER ==> VDB
+    INDEXER ==> LEX
+
+    RET --> VDB
+    RET --> LEX
+
+    %% =========================
+    %% FAILURE / SCALING NOTES
+    %% =========================
+    F1[Failure Isolation:<br/>Ingestion failures do not block query serving]
+    F2[Failure Isolation:<br/>Retrieval can degrade to lexical-only or vector-only]
+    F3[Scaling:<br/>Stateless services scale horizontally]
+    F4[Scaling:<br/>Indexes and databases scale by sharding / replication]
+    F5[Scaling:<br/>Reasoning scales separately on GPU pools]
+
+    MQ -.-> F1
+    RET -.-> F2
+    CORE -.-> F3
+    DATA -.-> F4
+    REASON -.-> F5
     
     ```
+
