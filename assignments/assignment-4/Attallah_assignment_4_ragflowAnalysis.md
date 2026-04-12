@@ -268,11 +268,122 @@ Episodic logs (temporal traces)
 
 ## 10. End-to-end system decomposition (10 pts)
 RAGFlow spans ingestion, indexing, retrieval, reasoning, and serving (see system architecture).
-Design a microservices architecture for RAGFlow. Specify:
-Stateless vs stateful services
-Scaling strategy per component
-Failure isolation boundaries
 
+Design a microservices architecture for RAGFlow. Specify:
+- Stateless vs stateful services
+- Scaling strategy per component
+- Failure isolation boundaries
+
+## Answer 10)
+
+### **System Overview**
+
+This architecture separates the system into two primary paths:
+
+- **Online query path (synchronous, latency-sensitive)**
+- **Offline ingestion pipeline (asynchronous, compute-intensive)**
+
+User requests flow through the API Gateway into the Query Orchestrator, where retrieval and model inference must remain low-latency and highly available. In contrast, document ingestion is handled asynchronously via a message queue, which decouples heavy preprocessing (e.g., OCR, parsing, embedding, indexing) from the serving path.
+
+This separation ensures that large uploads or re-indexing jobs do not degrade user-facing performance, establishing a clear **failure isolation boundary** between ingestion and query execution.
+
+---
+
+### **Stateless vs Stateful Services**
+
+#### **Stateless Services (Compute Layer)**
+- API Gateway  
+- Admin Service  
+- Query Orchestrator  
+- Ingestion Workers  
+- DeepDoc Pipeline  
+- Index Builder  
+
+These services:
+- Do not store persistent state  
+- Can be replicated freely  
+- Handle request processing, orchestration, and transformation  
+
+#### **Stateful Services (Data Layer)**
+- Message Queue  
+- Metadata Database  
+- Object Storage  
+- Retrieval Indices (vector + lexical)  
+- Model Providers (external or GPU-backed systems)  
+
+These services:
+- Store persistent data or maintain system state  
+- Require replication, partitioning, or managed scaling  
+- Represent durability and consistency boundaries  
+
+---
+
+### **Scaling Strategy per Component**
+
+#### **Stateless Scaling**
+Stateless services scale **horizontally**:
+- API Gateway and Query Orchestrator scale via autoscaling (HPA)  
+- Ingestion, DeepDoc, and Indexing scale via independent worker pools  
+- GPU-backed workers are used selectively for compute-heavy tasks (e.g., OCR, inference)  
+
+#### **Stateful Scaling**
+Stateful services scale based on their data model:
+- **Message Queue:** partitioning and replication to absorb bursts  
+- **Metadata DB:** primary-replica with read scaling  
+- **Object Storage:** replication or erasure coding for durability  
+- **Retrieval Indices:** sharding and replication for performance and availability  
+- **Model Providers:** GPU scaling or external API autoscaling  
+
+---
+
+### **Failure Isolation Boundaries**
+
+The architecture introduces multiple isolation layers to prevent cascading failures:
+
+- **Ingestion Isolation:**  
+  The message queue decouples ingestion from serving. Failures in OCR, parsing, or indexing do not impact query execution.  
+
+- **Retrieval Isolation:**  
+  The system can degrade gracefully. If one retrieval method (e.g., vector search) fails, fallback to lexical search is still possible.  
+
+- **Model Isolation:**  
+  Failures in model inference or external providers do not corrupt stored data or indices.  
+
+- **Edge Isolation:**  
+  API Gateway enforces circuit breakers and timeouts to prevent upstream failures from propagating.  
+
+---
+
+### **Trade-offs and Design Decisions**
+
+A key trade-off is the consolidation of document processing (layout, OCR, table extraction) into a unified DeepDoc pipeline.
+
+- **Benefit:**  
+  Reduced network overhead and faster processing by avoiding large intermediate data transfers  
+
+- **Cost:**  
+  Less granular scaling compared to fully decomposed microservices  
+
+This design favors **throughput and efficiency**, especially for GPU-bound workloads, while maintaining logical separation at the pipeline level.
+
+Additionally, the asynchronous ingestion pipeline introduces **eventual consistency**:
+- Newly uploaded documents may not be immediately searchable  
+- This trades freshness for system stability and scalability  
+
+---
+
+### **Generalization to RAG and Agent Systems**
+
+This architecture generalizes beyond RAGFlow:
+
+- Retrieval infrastructure and model providers are **decoupled**, allowing independent substitution  
+- The orchestration layer abstracts over retrieval and reasoning, enabling extension to **agentic workflows**  
+- The separation of ingestion and serving is a fundamental pattern for any scalable AI system handling large or dynamic datasets  
+
+This makes the system adaptable to:
+- different vector databases  
+- different LLM providers  
+- evolving multi-step reasoning pipelines  
 ```mermaid
 flowchart TB
 
