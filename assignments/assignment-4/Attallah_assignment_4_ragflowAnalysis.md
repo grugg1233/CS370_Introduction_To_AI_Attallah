@@ -273,6 +273,7 @@ Stateless vs stateful services
 Scaling strategy per component
 Failure isolation boundaries
 
+```mermaid
 flowchart TB
 
     %% =========================
@@ -420,3 +421,5 @@ flowchart TB
     class API,ORCH,QUERY,RET,RERANK,REASON,SERVE,ADMIN,INGEST,INDEXER,DEEPDOC stateless;
     class META,MQ,OBJ,VDB,LEX,GRAPH,CACHE,LOGS stateful;
     class SCALE1,SCALE2,SCALE3,SCALE4,SCALE5,FAIL1,FAIL2,FAIL3,FAIL4,FAIL5,LEG1,LEG2 note;
+    
+    ```
