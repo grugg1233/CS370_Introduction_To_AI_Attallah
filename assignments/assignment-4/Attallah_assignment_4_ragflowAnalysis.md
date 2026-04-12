@@ -175,11 +175,11 @@ Provide concrete failure cases for:
 
 - Vector-only
   *  embeddings retrieve paraphrases and semantically equivalent passages
-### $$Score(D,Q) = \cos(\mathbf{e}_Q,\mathbf{e}_D) = \frac{\mathbf{e}_Q \cdot \mathbf{e}_D}{\|\mathbf{e}_Q\|\|\mathbf{e}_D\|}$$
+### $$Score(D,Q) = \cos(\vec{e}_Q,\vec{e}_D) = \frac{\vec{e}_Q \cdot \vec{e}_D}{\|\vec{e}_Q\|\|\vec{e}_D\|}$$
 - Hybrid 
   * combining them reduces the chance that one retrieval bias dominates candidate generation 
   * reranking then filters the enlarged candidate set for final precision
-### $$Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\mathbf{e}_Q \cdot \mathbf{e}_D}{\|\mathbf{e}_Q\|\|\mathbf{e}_D\|}$$
+### $$Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\vec{e}_Q \cdot \vec{e}_D}{\|\vec{e}_Q\|\|\vec{e}_D\|}$$
 
 
 
@@ -197,7 +197,7 @@ Of course these all have limitations which can be deduced from their definitions
   * Lexical search relies entirely on keyword overlap, causing it to fail when synonyms, paraphrasing, or different terminology are used to describe the same concept.
 - Vector-only: 
   * Highly specific searches like identification hashes for example that carry almost no discernable semantic value by themselves. 
-  * short queries can result in lack of context which leads to poor reasoning about semanitcs that can only be inferred by context. i.e. if I am looking at a resume the word experience may appear in many contexts if the query is just "experience" the user likly wants the experience section but may not reciebve it as there are several singular "experience" instances on a resume that may havea higher cos similarity than the keyword "experiences" for that section of the resume. 
+  * short queries can result in lack of context which leads to poor reasoning about semantics that can only be inferred by context. i.e. if I am looking at a resume the word experience may appear in many contexts if the query is just "experience" the user likly wants the experience section but may not reciebve it as there are several singular "experience" instances on a resume that may havea higher cos similarity than the keyword "experiences" for that section of the resume. 
 - Hybrid (edge case) : 
   *  Score Disparity in Fusion (Score Calibration): A critical failure point occurs when combining results because BM25 scores (often relatively high numbers) and cosine similarity scores (often relatively low numbers) are on completely different scales. Naively merging them (e.g., using Reciprocal Rank Fusion) can improperly weight results, particularly in the "long tail" of search results.
 
@@ -225,6 +225,120 @@ Why is a multi-stage pipeline superior to a single-pass ANN search? Discuss:
 - Cascading error propagation
 
 ## Answer 4)
+
+### Recall vs Latency Trade-off
+
+A single-pass ANN search optimizes for latency by performing a single approximate nearest neighbor lookup:
+
+- Time complexity is sublinear due to index pruning
+- However, retrieval is limited to embedding similarity alone
+
+This leads to:
+- High speed
+- But reduced precision and sensitivity to query phrasing
+
+In contrast, a multi-stage pipeline improves recall and precision through:
+
+1. **Query refinement** : expands or rewrites the query, increasing recall  
+2. **Candidate generation** : retrieves a broader candidate set (hybrid lexical + vector)  
+3. **Reranking** : applies a more expressive model to improve precision  
+
+Thus:
+- Multi-stage pipelines trade **higher latency** for **significantly improved retrieval quality**
+
+  
+### Cascading Error Propagation
+
+Multi-stage pipelines introduce sequential dependencies:
+
+- Errors in query refinement can distort the retrieval space
+- Poor candidate generation limits what reranking can recover
+- Reranking errors affect final context selection
+
+Thus, errors propagate downstream and can compound.
+
+In contrast, single-pass ANN retrieval has no cascading stages:
+- Errors are isolated to embedding similarity mismatch
+- But it lacks corrective mechanisms
+
+Therefore:
+- ANN is more robust structurally
+- Multi-stage pipelines are more powerful but require careful design
+
+### _Technical breakdown of both processes and formal analysis:_
+
+
+The design of RAGFlow as mentioned above incorporates the following 3 stages: 
+
+### $$ Q \Rightarrow Q' \Rightarrow Retrieve(Q') \Rightarrow Rerank \Rightarrow Retrieval $$
+
+
+* ### Candidate generation (hybrid mode)
+
+### $$Score(D,Q)=\alpha\left[\sum_{i=1}^{n} IDF(q_i)\frac{f(q_i,D)(k_1+1)}{f(q_i,D)+k_1\left(1-b+b\frac{|D|}{avgdl}\right)}\right]+(1-\alpha)\frac{\vec{e}_Q \cdot \vec{e}_D}{\|\vec{e}_Q\|\|\vec{e}_D\|}$$
+
+where the defaults from ragflow are $\alpha$ = 0.3 , and a chunk is only kept if solves s.t. $score(D,Q) \ge \tau$ where $\tau$ is a user defined threshold 
+
+
+
+* ###  Re-ranking (trained model - task specific)
+### $$ Score_{rerank}(D,Q) = f_{\theta}(Q,D) = \vec{w}^{T} CLS(Encoder([Q; D])) $$
+
+**note** the encoder takes the query and document jointly 
+
+where $CLS$ can be attention pooling or generic $\phi$
+
+if attention pooling then we can write: 
+
+### $$\phi(H) = \sum_{t=1}^{T} a_{t}H_{t} $$ 
+ 
+where $ a_{t} = softmax(u^{T} H_{t}) $
+
+
+
+Reranking shifts retrieval from independent embedding similarity to joint query-document reasoning, trading compute cost for significantly improved relevance.
+
+* ### Query refinement.
+
+### $$ Q' = g_\theta(Q, 𝓗 , K)$$
+
+where: 
+* $g_\theta$ is a refinement function or the learned model ~ Re-ranking 
+* 𝓗 is an optional conversation history 
+* $K$ is optional knowledge (schema, tools, past retrievals) 
+
+so we can write : 
+
+
+$$ Q' = Q \ \cup \ \{t_1, t_2 , ... , t_m\} $$
+
+Add the semantically relevant terms 
+which will **improve recall** and **capture synonyms**
+
+so we can understand query refinemen  as an the optimization objective over $Rel$ which is the relevance of retrieved $Q'$ 
+
+### $$Q' = \arg\max_{Q'} \mathbb{E}_{D \sim Retrieve(Q')} \; [Rel(D,Q)]$$
+
+### ANN : 
+
+Given a query embedding $\vec{e_Q} \in \R^d$ and a set of document embeddings  $ \{\vec{e_1},...,\vec{e_n}\}$ the goal is 
+
+### $$ \mathcal{N}_k(Q) = \arg\max_{D_i \in \mathcal{D}}^{k} \cos(\vec{e}_Q, \vec{e}_{D_i})$$
+
+Whereas the Exact retrieval an $O(N)$ per query operation would be 
+
+### $$ \mathcal N^{Exact}_k (Q)  = \arg\max_{D_{i}} \ cos(\vec{e_Q}, \vec{e_D})\ ; \ \forall n \in N$$ 
+
+
+The core trade off for ANN is solving: 
+
+### $$ \min_{S(Q)} |S(Q)| \ s.t. \ Recall( \mathcal N^{ANN}_{k} , N^{Exact}_{k}) \approx 1 $$
+
+
+ANN replaces exhaustive similarity search with index-guided search over a reduced candidate set, trading exact optimality for sublinear latency while maintaining high recall.
+
+This decomposition generalizes to all modern RAG and information retrieval systems, where multi-stage pipelines are used to balance efficiency (ANN search) with effectiveness (reranking and refinement).
+
 
 ## 5. Indexing strategy and storage backends (10 pts)
 RAGFlow builds retrieval-optimized indexes rather than relying on generic storage, with support for switching between doc engines including Elasticsearch and Infinity.
